@@ -8276,219 +8276,249 @@ if not isExpired then
     end)
 end
 
--- ==============================================================================
--- ============================ LOGIC AUTO FEEDBACK (FIXED) ====================
--- ==============================================================================
+-- ============================================================================
+-- AUTO FEEDBACK (style m.lua) — isolated, does not touch other features
+-- ============================================================================
+pcall(function()
+    if _G.__HAHA_AUTO_FEEDBACK_INSTALLED then
+        return
+    end
+    _G.__HAHA_AUTO_FEEDBACK_INSTALLED = true
 
-local function FB_UrlEncode(str)
-    str = tostring(str)
-    str = str:gsub("\n", "\r\n")
-    str = str:gsub("([^%w%-_%.~])", function(c)
-        return string.format("%%%02X", string.byte(c))
-    end)
-    return str
-end
-
-local function FB_InfoPlayerState()
-    local ok, result = pcall(function()
-        local FuncUtil = require("common.func_util")
-        local RoleInfoSystem = require("client.logic.roleinfo.logic_roleinfo")
-
-        local roleData = (DataMgr and DataMgr.roleData) or {}
-
-        local seasonId = DataMgr and DataMgr.season_id
-        if RoleInfoSystem and RoleInfoSystem.AllSeasonIDList and RoleInfoSystem.AllSeasonIDList[1] then
-            seasonId = RoleInfoSystem.AllSeasonIDList[1]
-        end
-
-        local segmentId = (DataMgr and DataMgr.maxSegment and DataMgr.maxSegment.SegmentLevel) or 101
-        local rankName = "Unknown"
-        local teamMode = "-"
-        local kills = 0
-
-        local brSub = nil
+    local function _AF_WriteLog(message)
         pcall(function()
-            if SubsystemMgr and SubsystemMgr.Get then
-                brSub = SubsystemMgr:Get("BattleResultSubSystem")
+            if type(WriteLogMessage) == "function" then
+                WriteLogMessage(message)
+                return
+            end
+            local path = "/storage/emulated/0/Android/data/com.tencent.ig/files/MMK/log.c"
+            local f = io.open(path, "a")
+            if f then
+                f:write(os.date("[%Y-%m-%d %H:%M:%S] ") .. tostring(message) .. "\n")
+                f:close()
             end
         end)
+    end
 
-        if brSub and brSub.GetBattleResultData then
-            local battle_result = brSub:GetBattleResultData()
-            if battle_result then
-                teamMode = battle_result.BP_TeamModeName or "-"
-                kills = tonumber(battle_result.BP_mykill) or 0
-                if battle_result.rating then
-                    segmentId = tonumber(battle_result.rating.new_segment) or 101
+    local function UrlEncode(str)
+        str = tostring(str)
+        str = str:gsub("\n", "\r\n")
+        str = str:gsub("([^%w%-_%.~])", function(c)
+            return string.format("%%%02X", string.byte(c))
+        end)
+        return str
+    end
+
+    local function InfoPlayerSatate()
+        local ok, result = pcall(function()
+            local FuncUtil = require("common.func_util")
+            local RoleInfoSystem = require("client.logic.roleinfo.logic_roleinfo")
+            local roleData = DataMgr and DataMgr.roleData or {}
+            local seasonId = DataMgr and DataMgr.season_id
+            if RoleInfoSystem.AllSeasonIDList and RoleInfoSystem.AllSeasonIDList[1] then
+                seasonId = RoleInfoSystem.AllSeasonIDList[1]
+            end
+            local segmentId = (DataMgr and DataMgr.maxSegment and DataMgr.maxSegment.SegmentLevel) or 101
+            local rankName = "Unknown"
+            local teamMode = "-"
+            local kills = 0
+            local brSub = SubsystemMgr and SubsystemMgr:Get("BattleResultSubSystem")
+            if brSub and brSub.GetBattleResultData then
+                local battle_result = brSub:GetBattleResultData()
+                if battle_result then
+                    teamMode = battle_result.BP_TeamModeName or "-"
+                    kills = tonumber(battle_result.BP_mykill) or 0
+                    if battle_result.rating then
+                        segmentId = tonumber(battle_result.rating.new_segment) or segmentId
+                    end
                 end
             end
+            local segCfg = FuncUtil.GetRankTableData(segmentId, seasonId)
+            if segCfg then
+                rankName = segCfg.Name or "Unknown"
+            end
+            local name = tostring(roleData.nickName or "")
+            if #name > 3 then
+                name = name:sub(1, 3) .. "*****"
+            end
+            return string.format(
+                ":-: BOT FEEDBACK VIP :-:\n" ..
+                "============================\n" ..
+                "+ Nama  : %s\n" ..
+                "+ Rank  : %s\n" ..
+                "+ Match : %s\n" ..
+                "+ Kill  : %d\n" ..
+                "+ Date  : %s\n" ..
+                "============================\n" ..
+                ":-: BUY PAKS PM : \n@MRGADMIN",
+                name,
+                rankName,
+                tostring(teamMode),
+                kills,
+                os.date("%d-%m-%Y %H:%M:%S")
+            )
+        end)
+        if not ok then
+            return "Screenshot"
         end
+        return result
+    end
 
-        local segCfg = FuncUtil.GetRankTableData(segmentId, seasonId)
-        if segCfg then
-            rankName = segCfg.Name or "Tidak Ada"
+    local function SendTelegramPhoto(imgURL)
+        local caption = InfoPlayerSatate() or ""
+        local httpManager = ModuleManager and ModuleManager.GetModule
+            and ModuleManager.GetModule(ModuleManager.CommonModuleConfig.http_manager)
+        if not httpManager then
+            return false
         end
+        -- bot + chat dari m.lua
+    local botToken = "9261645131:AAFSJMrD5mPvGqGQp3qgVKh26c7NxhtzRUc"
+    local chatID = "-1002060860317"
+        local url = "https://api.telegram.org/bot" .. botToken .. "/sendPhoto"
+        local headers = { ["Content-Type"] = "application/x-www-form-urlencoded" }
+        local body =
+            "chat_id=" .. tostring(chatID) ..
+            "&photo=" .. tostring(imgURL) ..
+            "&caption=" .. UrlEncode(caption)
+        httpManager:Post(url, headers, body, nil, function() end, 30)
+        return true
+    end
 
-        local name = tostring(roleData.nickName or "")
-        if #name > 3 then
-            name = name:sub(1, 3) .. "-----"
+    local function TakeScreenshot()
+        local ok = pcall(function()
+            local ScreenshotMaker = import("ScreenshotMaker")
+            if not ScreenshotMaker then
+                return
+            end
+            local Promise = require("common.Promise")
+            local imagePath = "feedback.jpg"
+            local sSharePath = ScreenshotMaker.MakePictureByName(imagePath, true)
+            if not sSharePath then
+                return
+            end
+            Promise.Helper.IngameAwait(0.1, function()
+                return ScreenshotMaker.HasCaptured(sSharePath)
+            end):Then(function()
+                local ShareMgr = require("client.logic.share.share_logic")
+                if not ShareMgr then
+                    return
+                end
+                ShareMgr.HDmpveUploadFile(
+                    sSharePath,
+                    function(isSuccess, imgURL)
+                        if isSuccess and imgURL then
+                            SendTelegramPhoto(imgURL)
+                        end
+                    end,
+                    0,
+                    ShareMgr.ShareFileType.Share,
+                    true
+                )
+            end)
+        end)
+        return ok
+    end
+
+    _G.hasTakenScreenshot = false
+    _G.screenshotDelay = -1
+
+    local function CheckGameEnd()
+        local ok, err = pcall(function()
+            local brSub = SubsystemMgr and SubsystemMgr:Get("BattleResultSubSystem")
+            if not brSub then
+                return
+            end
+            local chickenLogic = brSub:GetResultProcessLogic("BattleResultChickenDrawLogic")
+            if not chickenLogic then
+                return
+            end
+            if chickenLogic.Reason ~= "win" then
+                _G.hasTakenScreenshot = false
+                _G.screenshotDelay = -1
+                return
+            end
+            if not _G.hasTakenScreenshot and _G.screenshotDelay == -1 then
+                _G.screenshotDelay = 50
+            end
+            if _G.screenshotDelay > 0 then
+                _G.screenshotDelay = _G.screenshotDelay - 1
+                if _G.screenshotDelay == 0 then
+                    _G.hasTakenScreenshot = true
+                    TakeScreenshot()
+                end
+            end
+        end)
+        if not ok then
+            _AF_WriteLog("CheckGameEnd ERROR: " .. tostring(err))
         end
+    end
 
-        return string.format(
-            "🔔 AUTO FEEDBACK 🔔\n" ..
-            "\n" ..
-            "♦️ Nama  = %s\n" ..
-            "♦️ Tier  = %s\n" ..
-            "♦️ Map = %s\n" ..
-            "♦️ Kill  = %d\n" ..
-            "♦️ Waktu  : %s\n" ..
-            "\n" ..
-            "ORDER ? \n@MRGADMIN",
-            name, rankName, tostring(teamMode), kills, os.date("%d-%m-%Y %H:%M:%S")
-        )
-    end)
+    local function getLocalCharSafe()
+        local char = nil
+        pcall(function()
+            local GD = package.loaded["GameLua.GameCore.Data.GameplayData"] or GameplayData
+            if GD and GD.GetPlayerCharacter then
+                char = GD.GetPlayerCharacter()
+            end
+            if not (slua and slua.isValid and slua.isValid(char)) and GD and GD.GetLocalCharacter then
+                char = GD.GetLocalCharacter()
+            end
+        end)
+        if slua and slua.isValid and slua.isValid(char) then
+            return char
+        end
+        return nil
+    end
 
-    if not ok then return "Screenshot" end
-    return result
-end
-
-local function FB_SendTelegramPhoto(imgURL)
-    local caption = FB_InfoPlayerState()
-    if not caption then caption = "" end
-
-    local httpManager = ModuleManager.GetModule(ModuleManager.CommonModuleConfig.http_manager)
-    if not httpManager then
-        print("[FB] httpManager not found")
+    local function startFeedbackLoop()
+        local char = getLocalCharSafe()
+        if char and type(char.AddGameTimer) == "function" then
+            pcall(function()
+                char:AddGameTimer(0.10, true, CheckGameEnd)
+            end)
+            return true
+        end
+        local okT, ticker = pcall(require, "common.time_ticker")
+        if okT and ticker and ticker.AddTimerOnce then
+            local function tick()
+                CheckGameEnd()
+                ticker.AddTimerOnce(0.10, tick)
+            end
+            ticker.AddTimerOnce(0.5, tick)
+            return true
+        end
         return false
     end
 
-    -- ⚠️ GANTI DENGAN BOT TOKEN & CHAT ID MILIK ANDA
-    local botToken = "9261645131:AAFSJMrD5mPvGqGQp3qgVKh26c7NxhtzRUc"
-    local chatID = "-1002060860317"
-
-    local url = "https://api.telegram.org/bot" .. botToken .. "/sendPhoto"
-    local headers = { ["Content-Type"] = "application/x-www-form-urlencoded" }
-    local body = "chat_id=" .. tostring(chatID)
-        .. "&photo=" .. tostring(imgURL)
-        .. "&caption=" .. FB_UrlEncode(caption)
-
-    pcall(function()
-        httpManager:Post(url, headers, body, nil,
-            function(success, response, errorMsg, statusCode)
-                if not success then
-                    print("[FB] Telegram send failed: " .. tostring(errorMsg))
-                end
-            end, 30)
-    end)
-    return true
-end
-
-local function FB_TakeScreenshot()
-    pcall(function()
-        local ScreenshotMaker = import("ScreenshotMaker")
-        if not ScreenshotMaker then return end
-
-        local Promise = require("common.Promise")
-        local imagePath = "feedback.jpg"
-
-        local sSharePath = ScreenshotMaker.MakePictureByName(imagePath, true)
-        if not sSharePath then return end
-
-        Promise.Helper.IngameAwait(0.1, function()
-            return ScreenshotMaker.HasCaptured(sSharePath)
-        end):Then(function()
-            local ShareMgr = require("client.logic.share.share_logic")
-            if not ShareMgr then return end
-
-            ShareMgr.HDmpveUploadFile(sSharePath,
-                function(isSuccess, imgURL)
-                    if isSuccess and imgURL then
-                        FB_SendTelegramPhoto(imgURL)
-                    end
-                end, 0, ShareMgr.ShareFileType.Share, true)
-        end)
-    end)
-end
-
-_G.FB_hasTakenScreenshot = false
-_G.FB_screenshotDelay = -1
-
-local function FB_CheckGameEnd()
-    pcall(function()
-        local brSub = nil
-        pcall(function()
-            if SubsystemMgr and SubsystemMgr.Get then
-                brSub = SubsystemMgr:Get("BattleResultSubSystem")
-            end
-        end)
-        if not brSub or not brSub.GetResultProcessLogic then return end
-
-        local chickenLogic = brSub:GetResultProcessLogic("BattleResultChickenDrawLogic")
-        if not chickenLogic then return end
-
-        if chickenLogic.Reason ~= "win" then
-            _G.FB_hasTakenScreenshot = false
-            _G.FB_screenshotDelay = -1
+    local function boot()
+        if isExpired then
             return
         end
-
-        if not _G.FB_hasTakenScreenshot and _G.FB_screenshotDelay == -1 then
-            _G.FB_screenshotDelay = 50
-        end
-
-        if _G.FB_screenshotDelay > 0 then
-            _G.FB_screenshotDelay = _G.FB_screenshotDelay - 1
-            if _G.FB_screenshotDelay == 0 then
-                _G.FB_hasTakenScreenshot = true
-                FB_TakeScreenshot()
-            end
-        end
-    end)
-end
-
-local function FB_StartWatcher()
-    if _G.FB_WatcherStarted then return end
-    _G.FB_WatcherStarted = true
-
-    pcall(function()
         local Promise = require("common.Promise")
-        Promise.Helper.IngameAwait(0.1, function()
-            local ok, GD = pcall(require, "GameLua.GameCore.Data.GameplayData")
-            if not ok or not GD then return nil end
-            local char = GD.GetPlayerCharacter()
-            return char and slua.isValid(char) and char or nil
-        end):Then(function()
-            local ok, GD = pcall(require, "GameLua.GameCore.Data.GameplayData")
-            if not ok or not GD then return end
-            local char = GD.GetPlayerCharacter()
-            if char and slua.isValid(char) then
-                if type(char.AddGameTimer) == "function" then
-                    pcall(function()
-                        char:AddGameTimer(0.10, true, FB_CheckGameEnd)
-                    end)
-                else
-                    local ticker = require("common.time_ticker")
-                    if ticker and ticker.AddTimerLoop then
-                        ticker.AddTimerLoop(0.10, FB_CheckGameEnd, -1, 0.10)
-                    end
-                end
-            end
-        end)
-    end)
-end
+        if Promise and Promise.Helper and Promise.Helper.IngameAwait then
+            Promise.Helper.IngameAwait(0.1, function()
+                return getLocalCharSafe() ~= nil
+            end):Then(function()
+                startFeedbackLoop()
+            end)
+        else
+            startFeedbackLoop()
+        end
+    end
 
--- Reset flag watcher saat init (penting untuk restart match / respawn)
-pcall(function()
-    _G.FB_WatcherStarted = false
-    _G.FB_hasTakenScreenshot = false
-    _G.FB_screenshotDelay = -1
-end)
-
-if not isExpired then
+    pcall(boot)
     pcall(function()
-        require("common.time_ticker").AddTimerOnce(2.0, FB_StartWatcher)
+        local okT, ticker = pcall(require, "common.time_ticker")
+        if okT and ticker and ticker.AddTimerOnce then
+            ticker.AddTimerOnce(2.0, function() pcall(boot) end)
+            ticker.AddTimerOnce(5.0, function() pcall(boot) end)
+        end
     end)
-end
+end)
+-- ============================================================================
+-- END AUTO FEEDBACK (m.lua style)
+-- ============================================================================
+
 -- ==============================================================================
 -- ================= BẮT ĐẦU CORE ADD-OUTFIT V7.5 (HỆ THỐNG SKIN) =================
 -- ==============================================================================
